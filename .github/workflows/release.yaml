@@ -1,0 +1,98 @@
+name: Release
+on:
+  workflow_run:
+    workflows: ["Build and Test"]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download tested release artifact
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: checkme-release-${{ github.event.workflow_run.id }}
+          path: stage
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify release artifact
+        run: |
+          set -euo pipefail
+          JAR=stage/server/checkme-all.jar
+          DIST=stage/client
+
+          test -s "$JAR"
+          test -s "$DIST/index.html"
+          test -s "$DIST/main.bundle.js"
+          test -s stage/VERSION
+
+          unzip -l "$JAR" | grep -F 'checkme/ServerKt.class' >/dev/null
+          unzip -p "$JAR" META-INF/services/java.sql.Driver \
+            | grep -F 'org.postgresql.Driver' >/dev/null
+          unzip -p "$JAR" META-INF/services/java.sql.Driver \
+            | grep -F 'org.mariadb.jdbc.Driver' >/dev/null
+
+          echo "Artifacts OK"
+
+      - name: Create release archive
+        id: stage
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          TAG="release-$(date -u +%Y%m%d)-${SHA:0:7}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          if [[ -f stage/VERSION ]]; then
+            { printf 'tag=%s\n' "$TAG"; cat stage/VERSION; } > stage/VERSION.new
+            mv stage/VERSION.new stage/VERSION
+          else
+            printf 'tag=%s\n' "$TAG" > stage/VERSION
+          fi
+
+          tar -czf "checkme-${TAG}.tar.gz" -C stage .
+          sha256sum "checkme-${TAG}.tar.gz" > "checkme-${TAG}.tar.gz.sha256"
+
+          ls -lh "checkme-${TAG}.tar.gz" "checkme-${TAG}.tar.gz.sha256"
+          cat "checkme-${TAG}.tar.gz.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.stage.outputs.tag }}"
+
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; nothing to do."
+            exit 0
+          fi
+
+          gh release create "$TAG" \
+            "checkme-${TAG}.tar.gz" \
+            "checkme-${TAG}.tar.gz.sha256" \
+            --repo "$GH_REPO" \
+            --target "$SHA" \
+            --title "CheckMe $TAG" \
+            --notes "Automated release for commit $SHA. CI run: $RUN_URL"

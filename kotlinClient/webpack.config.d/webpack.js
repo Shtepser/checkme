@@ -6,4 +6,6 @@ config.plugins.push(
     })
 )
 
-config.devServer.port = client_port;
+if (config.devServer) {
+    config.devServer.port = client_port;
+}

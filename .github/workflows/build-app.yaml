@@ -1,0 +1,288 @@
+name: Build and Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kotlin-server:
+    name: kotlinServer build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: kotlinServer
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Prepare app.properties
+        run: cp app.properties.example app.properties
+
+      - name: Setup Gradle with cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Build, test and collect coverage
+        run: ./gradlew build koverHtmlReport koverXmlReport --continue
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: kotlin-server-reports-${{ github.run_number }}-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            kotlinServer/build/reports/tests
+            kotlinServer/build/test-results
+            kotlinServer/build/reports/kover
+            kotlinServer/build/reports/detekt
+            kotlinServer/build/reports/ktlint
+
+  kotlin-client:
+    name: kotlinClient tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.1
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ppassword
+          POSTGRES_DB: checkmedb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Prepare configs
+        run: |
+          cp kotlinServer/app.properties.example kotlinServer/app.properties
+          cp kotlinClient/webpack.config.d/app.properties.js.example kotlinClient/webpack.config.d/app.properties.js
+
+      - name: Setup Gradle with cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Run kotlinClient tests
+        working-directory: kotlinClient
+        run: ./gradlew clientTest -Pbrowser=chrome -Pheadless=true --console=plain
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: kotlin-client-reports-${{ github.run_number }}-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            kotlinClient/build/reports/tests
+            kotlinClient/build/test-results
+
+  production-artifacts:
+    name: Production build and release artifact
+    needs: [kotlin-server, kotlin-client]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle with cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Prepare build configs
+        run: |
+          cp kotlinServer/app.properties.example kotlinServer/app.properties
+          cat > kotlinClient/webpack.config.d/app.properties.js <<'PROPS'
+          const server_url = '/api/';
+          const client_port = 8080;
+          PROPS
+
+      - name: Build server
+        working-directory: kotlinServer
+        run: ./gradlew shadowJar -x test --console=plain
+
+      - name: Build client
+        working-directory: kotlinClient
+        run: ./gradlew assemble --console=plain
+
+      - name: Verify artifacts
+        run: |
+          set -euo pipefail
+          JAR=kotlinServer/build/libs/checkme-all.jar
+          DIST=kotlinClient/build/dist/js/productionExecutable
+
+          test -s "$JAR"
+          test -s "$DIST/index.html"
+          test -s "$DIST/main.bundle.js"
+
+          unzip -l "$JAR" | grep -F 'checkme/ServerKt.class' >/dev/null
+          unzip -p "$JAR" META-INF/services/java.sql.Driver \
+            | grep -F 'org.postgresql.Driver' >/dev/null
+          unzip -p "$JAR" META-INF/services/java.sql.Driver \
+            | grep -F 'org.mariadb.jdbc.Driver' >/dev/null
+
+          echo "Artifacts OK"
+
+      - name: Stage release files
+        run: |
+          set -euo pipefail
+          SHA="${{ github.sha }}"
+          rm -rf stage
+          mkdir -p stage/server stage/client
+          cp kotlinServer/build/libs/checkme-all.jar stage/server/
+          cp -a kotlinClient/build/dist/js/productionExecutable/. stage/client/
+          cat > stage/VERSION <<VERSION_EOF
+          commit=$SHA
+          built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          VERSION_EOF
+
+      - name: Upload release artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: checkme-release-${{ github.run_id }}
+          path: stage
+          if-no-files-found: error
+          retention-days: 7
+
+# deployment test
+  lint-cd:
+    name: Lint CD scripts and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck and jq
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y shellcheck jq
+          fi
+
+      - name: Bash syntax
+        run: |
+          bash -n deployment/cd/install.sh
+          bash -n deployment/cd/checkme-deploy.sh
+          bash -n deployment/cd/checkme-wait-db.sh
+          bash -n deployment/cd/tests/test-checkme-deploy.sh
+
+      - name: ShellCheck
+        run: shellcheck -S warning deployment/cd/*.sh deployment/cd/tests/*.sh
+
+      - name: Test deploy script
+        run: bash deployment/cd/tests/test-checkme-deploy.sh
+
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          version=1.7.12
+          archive="/tmp/actionlint_${version}_linux_amd64.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C /tmp actionlint
+
+      - name: Actionlint
+        run: /tmp/actionlint -shellcheck shellcheck
+
+  clean-reports:
+    name: Delete old report artifacts
+    if: always() && github.event_name != 'pull_request'
+    needs: [kotlin-server, kotlin-client]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+
+    steps:
+      - name: Keep only the latest report artifacts
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const keep = 5;
+            const prefixes = ['kotlin-server-reports-', 'kotlin-client-reports-'];
+            const { owner, repo } = context.repo;
+
+            const artifacts = await github.paginate(
+              github.rest.actions.listArtifactsForRepo,
+              { owner, repo, per_page: 100 }
+            );
+
+            for (const prefix of prefixes) {
+              const reports = artifacts
+                .filter((artifact) => artifact.name.startsWith(prefix))
+                .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+              for (const artifact of reports.slice(keep)) {
+                await github.rest.actions.deleteArtifact({
+                  owner,
+                  repo,
+                  artifact_id: artifact.id,
+                });
+                core.info(`Deleted old artifact: ${artifact.name}`);
+              }
+            }

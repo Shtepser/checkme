@@ -83,18 +83,13 @@ dependencyLocking {
 }
 
 tasks.withType<ShadowJar> {
-    mergeServiceFiles {
-        setPath("META-INF/services/org.flywaydb.core.extensibility.Plugin")
-    }
+    mergeServiceFiles()
     manifest {
         attributes["Main-Class"] = "checkme.ServerKt"
-        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-        archiveBaseName = "checkme"
     }
 
-    if (!project.hasProperty("checkme")) exclude("checkme/**")
-
-    configurations = listOf(project.configurations["compileClasspath"])
+    archiveBaseName = "checkme"
+    archiveClassifier = "all"
 }
 
 val appProperties =

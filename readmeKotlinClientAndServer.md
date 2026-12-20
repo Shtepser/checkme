@@ -7,7 +7,7 @@
 ### Подготовка СУБД
 1. Запустите сервер PostgreSQL. Рекомендуемый вариант — [контейнер](https://github.com/docker-library/docs/blob/master/postgres/README.md) в docker.
     ```bash
-   docker run -d --name checkmedb -e POSTGRES_PASSWORD=mysecretpassword -p 5432:5432 postgres:16.3
+   docker run -d --name checkmedb -e POSTGRES_PASSWORD=mysecretpassword -p 5432:5432 postgres:18.1
     ```
 2. Создайте на сервере базу данных `checkme`
    ```bash
@@ -105,5 +105,28 @@
    Поле `special_marker` указывает на то, является ли указанная проверка специальной.\
 
 Примеры задач и проверок находятся в [examples](kotlinServer/dev-tools/examples).\
+
+## Деплой Kotlin-версии
+
+Приложение собирается в GitHub Actions и деплоится на сервер из готового GitHub Release.
+
+### Что нужно
+
+- Linux-сервер с systemd, SSH-доступом с `sudo` и интернетом.
+- PostgreSQL 18+ и MariaDB — или Docker, тогда установщик сам поднимет контейнеры `postgres:18.1` и `mariadb:11`.
+- Доступ к репозиторию: для приватного репозитория нужен fine-grained токен с правом **Contents: Read-only**. Для публичного репозитория токен не нужен.
+- Если GitHub Release не создаётся, а в Actions есть ошибка 403, включите в Settings → Actions → General → Workflow permissions режим **Read and write permissions**.
+- Для веб-интерфейса нужен отдельный nginx: он раздаёт `/opt/checkme/current/client`, а `/api/` проксирует на `127.0.0.1:9999/`. Установщик веб-сервер не настраивает.
+
+### Как задеплоить
+
+1. Убедитесь, что последний запуск **Build and Test** в GitHub Actions зелёный. Workflow **Release** после push в `master` публикует релиз с тегом `release-YYYYMMDD-<sha7>` и файлами `checkme-<тег>.tar.gz` и `.sha256`.
+2. Скопируйте `deployment/cd` на сервер (например, `scp -r deployment/cd user@server:/tmp/checkme-cd`), перейдите в `/tmp/checkme-cd` и запустите `sudo bash install.sh`.
+3. Ответьте на вопросы установщика: репозиторий `user/checkme`, токен (или Enter для публичного репозитория), порт `9999`, расписание деплоя, параметры PostgreSQL и MariaDB либо выбор Docker-режима, пароль администратора. Установщик создаст пользователя `checkme`, сервис `checkme.service` и таймер `checkme-deploy.timer`, затем выполнит первый деплой.
+4. Проверьте на сервере `curl http://127.0.0.1:9999/health` — должно прийти `ok`.
+
+Обновления выходят из `master` автоматически: GitHub собирает релиз, а `checkme-deploy.timer` раз в сутки забирает его. Для обновления сразу выполните `sudo systemctl start checkme-deploy.service`. Если новая версия не пройдёт health-check, сервер сам вернётся на предыдущую.
+
+Подробная документация по установке, обновлению и откату — в [deployment/cd/README.md](deployment/cd/README.md).
 
 
