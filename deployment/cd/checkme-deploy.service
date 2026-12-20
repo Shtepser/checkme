@@ -1,0 +1,25 @@
+[Unit]
+Description=Deploy the latest CheckMe release
+Documentation=https://github.com/alaadushkaaa/checkme
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/checkme/deploy.env
+ExecStart=/opt/checkme/bin/checkme-deploy.sh
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+
+# Root is required only to restart the service; the rest is sandboxed.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/checkme

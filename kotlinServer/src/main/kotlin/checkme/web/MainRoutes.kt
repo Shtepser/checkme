@@ -11,6 +11,8 @@ import checkme.web.bundles.BUNDLE_SEGMENT
 import checkme.web.bundles.bundleRouter
 import checkme.web.context.ContextTools
 import checkme.web.filters.FiltersHolder
+import checkme.web.health.HEALTH_SEGMENT
+import checkme.web.health.healthRouter
 import checkme.web.solution.SOLUTION_SEGMENT
 import checkme.web.solution.solutionRouter
 import checkme.web.tasks.TASK_SEGMENT
@@ -26,6 +28,7 @@ private fun createMainRouter(
     jwtTools: JWTTools,
     contextTools: ContextTools,
 ) = routes(
+    HEALTH_SEGMENT bind healthRouter(config = config),
     AUTH_SEGMENT bind authRouter(
         config = config,
         operations = operations,

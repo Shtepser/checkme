@@ -12,6 +12,7 @@ import java.sql.DriverManager
 import java.sql.SQLException
 import java.util.UUID
 
+@Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth", "TooGenericExceptionCaught")
 fun main() {
     val config = AppConfig.fromEnvironment()
     val db = config.databaseConfig

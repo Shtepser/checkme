@@ -1,0 +1,13 @@
+[Unit]
+Description=Nightly CheckMe deployment (02:00 Europe/Moscow)
+
+[Timer]
+# host time zone does not matter.
+OnCalendar=*-*-* 02:00:00 Europe/Moscow
+# Run after boot if the scheduled time was missed.
+Persistent=true
+AccuracySec=1min
+Unit=checkme-deploy.service
+
+[Install]
+WantedBy=timers.target

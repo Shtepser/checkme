@@ -1,0 +1,23 @@
+# Production config
+
+auth.generalPass = CHANGE_ME
+auth.secret = CHANGE_ME_LONG_RANDOM_STRING
+auth.salt = CHANGE_ME
+auth.seed = CHANGE_ME
+
+db.host = 127.0.0.1
+db.port = 5432
+db.base = checkmedb
+db.user = checkme
+db.password = CHANGE_ME
+
+logging.overall = false
+
+check_db.host = 127.0.0.1
+check_db.port = 3306
+check_db.user = checkme
+check_db.password = CHANGE_ME
+check_db.url = jdbc:mariadb://
+web.hotReloadTemplates = false
+
+web.port = 9999
